@@ -17,7 +17,7 @@ Aplicación web de **finanzas personales y familiares** en español, pensada par
 | **Metas** | Metas de ahorro con aportes y un asesor (`GoalAdvisor`) que calcula cuánto se puede apartar según ingresos, gastos y pendientes. |
 | **Reportes** | Resumen por mes/categoría y exportación a CSV. |
 | **Familia / Personas** | Hogar con miembros, invitaciones por enlace/correo y vínculo entre cuentas. |
-| **Mercado** | Lista de compras con precios. |
+| **Mercado** | Lista de compras con total en vivo. Presupuesto opcional por compra (avisa al llegar al 80 %, al tope y al pasarse) y foto de la factura. |
 | **Tasa de cambio** | Tasa Bs/USD (BCV y paralelo) desde [ve.dolarapi.com](https://ve.dolarapi.com), con histórico en BD y opción manual. |
 
 Países y monedas: `config/countries.php` (VE, US, CO, MX, ES, CL) y `config/currencies.php`.

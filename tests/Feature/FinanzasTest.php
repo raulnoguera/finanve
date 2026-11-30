@@ -17,6 +17,8 @@ use App\Notifications\MonthlySummaryNotification;
 use App\Notifications\ResetPasswordEs;
 use App\Notifications\WelcomeNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -2107,4 +2109,52 @@ class FinanzasTest extends TestCase
         // 8) El selector muestra a tus personas
         $this->get('/deudas')->assertOk()->assertSee('¿Con quién?')->assertSee('Beto');
     }
+
+    public function test_mercado_guarda_presupuesto_y_foto_de_la_factura(): void
+    {
+        Notification::fake();
+        Storage::fake('local');
+        $u = $this->owner();
+        $h = $u->household;
+        $h->categories()->where('name', 'Mercado')->whereNull('parent_id')->first()->update(['monthly_budget' => 200]);
+
+        $this->actingAs($u)->get('/mercado')->assertOk()
+            ->assertSee('¿Cuánto piensas gastar en esta compra?')->assertSee('Seguir sin presupuesto')
+            ->assertSee('Usar lo que queda de Mercado este mes')->assertSee('Tomar foto');
+
+        $this->post('/mercado', ['amount' => 60, 'budget' => 50, 'date' => now()->toDateString(), 'receipt' => UploadedFile::fake()->image('factura.png', 1500, 2000)])
+            ->assertSessionHasNoErrors();
+
+        $tx = $h->transactions()->first();
+        $this->assertSame('50.00', (string) $tx->shopping_budget);
+        Storage::disk('local')->assertExists($tx->receipt_path);
+        [$w, $height] = getimagesizefromstring(Storage::disk('local')->get($tx->receipt_path));
+        $this->assertSame([1200, 1600], [$w, $height]);
+
+        $this->get('/movimientos')->assertOk()->assertSee('Te pasaste por')->assertSee('Ver factura');
+        $this->get("/movimientos/{$tx->id}/factura")->assertOk()->assertHeader('content-type', 'image/jpeg');
+
+        // Es opcional: sin presupuesto ni foto también se guarda
+        $this->post('/mercado', ['amount' => 5, 'date' => now()->toDateString()])->assertSessionHasNoErrors();
+        $this->assertNull($h->transactions()->latest('id')->first()->shopping_budget);
+
+        // Solo se aceptan imágenes
+        $this->post('/mercado', ['amount' => 5, 'date' => now()->toDateString(), 'receipt' => UploadedFile::fake()->create('virus.php', 10)])
+            ->assertSessionHasErrors('receipt');
+
+        // Otra familia no puede ver ni cambiar la foto
+        $other = Household::create(['name' => 'Otra']);
+        $intruder = User::create(['name' => 'Intruso', 'email' => 'x@example.test', 'password' => 'password-123', 'household_id' => $other->id, 'role' => 'owner']);
+        $this->actingAs($intruder)->get("/movimientos/{$tx->id}/factura")->assertNotFound();
+        $this->delete("/movimientos/{$tx->id}/factura")->assertNotFound();
+
+        // Reemplazar borra la anterior, y borrar el gasto borra la foto
+        $old = $tx->receipt_path;
+        $this->actingAs($u)->post("/movimientos/{$tx->id}/factura", ['receipt' => UploadedFile::fake()->image('otra.jpg', 300, 300)])->assertSessionHasNoErrors();
+        Storage::disk('local')->assertMissing($old);
+        $new = $tx->fresh()->receipt_path;
+        $this->delete("/movimientos/{$tx->id}")->assertRedirect();
+        Storage::disk('local')->assertMissing($new);
+    }
 }
+

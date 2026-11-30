@@ -54,6 +54,11 @@ Alpine.data('market', (cfg) => ({
     key: 'finanve.market.' + cfg.user,
     items: [],
     budget: '',
+    budgetCur: cfg.base,
+    budgetAsked: false,         // ya se preguntó el presupuesto de esta compra
+    editBudget: false,
+    alert: null,
+    alertTimer: null,
     flow: null,                // null = aún no elige | 'detail' | 'total'
     place: '',
     mode: cfg.base,            // moneda en que se escriben los precios (USD o VES en Venezuela)
@@ -67,12 +72,16 @@ Alpine.data('market', (cfg) => ({
         try {
             if (cfg.saved) localStorage.removeItem(this.key);
             const s = JSON.parse(localStorage.getItem(this.key) || 'null');
-            if (s) { this.items = s.items || []; this.budget = s.budget || ''; this.names = s.names || []; this.place = s.place || ''; this.flow = s.flow || null; }
+            if (s) { this.items = s.items || []; this.budget = s.budget || ''; this.names = s.names || []; this.place = s.place || ''; this.flow = s.flow || null; this.budgetCur = s.budgetCur || cfg.base; this.budgetAsked = !!(s.budgetAsked || this.budget || this.items.length); }
             if (this.items.length && !this.flow) this.flow = 'detail';
         } catch (e) {}
-        const save = () => { try { localStorage.setItem(this.key, JSON.stringify({ items: this.items, budget: this.budget, names: this.names.slice(0, 60), place: this.place, flow: this.flow })); } catch (e) {} };
+        const save = () => { try { localStorage.setItem(this.key, JSON.stringify({ items: this.items, budget: this.budget, budgetCur: this.budgetCur, budgetAsked: this.budgetAsked, names: this.names.slice(0, 60), place: this.place, flow: this.flow })); } catch (e) {} };
         this.$watch('items', save, { deep: true });
         this.$watch('budget', save);
+        this.$watch('budgetCur', save);
+        this.$watch('budgetAsked', save);
+        // Avisa solo al subir de nivel: al acercarse, al llegar y al pasarse
+        this.$watch('level', (now, before) => { if (this.rank(now) > this.rank(before) && this.rank(now) > 1 && !this.editBudget && this.budgetAsked) this.warn(now); else if (this.rank(now) < 2) this.alert = null; });
         this.$watch('place', save);
         this.$watch('flow', save);
     },
@@ -95,8 +104,53 @@ Alpine.data('market', (cfg) => ({
 
     get total() { return this.round(this.items.reduce((s, i) => s + i.qty * i.base, 0)); },
     get count() { return this.items.reduce((s, i) => s + i.qty, 0); },
-    get left() { const b = parseFloat(this.budget); return b > 0 ? this.round(b - this.total) : null; },
-    get pct() { const b = parseFloat(this.budget); return b > 0 ? Math.min(100, this.total / b * 100) : 0; },
+    // Presupuesto de la compra, siempre en la moneda base
+    get limit() {
+        const b = parseFloat(String(this.budget).replace(',', '.'));
+        if (!(b > 0) || (this.budgetCur === 'VES' && !cfg.rate)) return null;
+        return this.round(this.budgetCur === 'VES' ? b / cfg.rate : b);
+    },
+    get left() { return this.limit === null ? null : this.round(this.limit - this.total); },
+    get pct() { return this.limit ? Math.min(100, this.total / this.limit * 100) : 0; },
+    get level() { return this.levelFor(this.total); },
+    levelFor(total) {
+        if (this.limit === null) return null;
+        const left = this.round(this.limit - total);
+        return left < 0 ? 'over' : left === 0 ? 'full' : total >= this.limit * 0.8 ? 'near' : 'ok';
+    },
+    rank(l) { return { ok: 1, near: 2, full: 3, over: 4 }[l] || 0; },
+    get status() {
+        if (this.left === null) return '';
+        if (this.level === 'over') return 'Te pasaste por ' + this.fmt(-this.left);
+        if (this.level === 'full') return 'Llegaste justo a tu presupuesto';
+        return (this.level === 'near' ? 'Ya casi: te quedan ' : 'Te quedan ') + this.fmt(this.left);
+    },
+    // Aviso antes de agregar el producto que se está escribiendo
+    get upcoming() {
+        const price = parseFloat(String(this.form.price).replace(',', '.'));
+        if (this.limit === null || !(price > 0) || (this.mode === 'VES' && !cfg.rate)) return null;
+        const base = this.round(this.mode === 'VES' ? price / cfg.rate : price);
+        const total = this.round(this.total + base * Math.max(1, parseInt(this.form.qty) || 1));
+        const level = this.levelFor(total);
+        if (level === 'over') return { level, text: 'Si lo agregas te pasas por ' + this.fmt(this.round(total - this.limit)) };
+        if (level === 'near' || level === 'full') return { level, text: 'Si lo agregas llegas al ' + Math.round(total / this.limit * 100) + ' % de tu presupuesto' };
+        return null;
+    },
+    warn(level) {
+        this.alert = { level, title: { near: 'Te estás acercando a tu presupuesto', full: 'Llegaste a tu presupuesto', over: '¡Te pasaste del presupuesto!' }[level] };
+        try { navigator.vibrate && navigator.vibrate(level === 'over' ? [180, 80, 180] : 120); } catch (e) {}
+        clearTimeout(this.alertTimer);
+        if (level !== 'over') this.alertTimer = setTimeout(() => { this.alert = null; }, 6000);
+    },
+    start(withBudget) {
+        if (!withBudget) this.budget = '';
+        this.budgetAsked = true;
+        this.editBudget = false;
+        // Si la lista ya está cerca o pasada del monto nuevo, se avisa de una vez
+        if (this.rank(this.level) > 1 && this.items.length) this.warn(this.level);
+        else this.alert = null;
+    },
+    askBudget() { this.editBudget = true; this.alert = null; this.$nextTick(() => this.$refs.budget && this.$refs.budget.focus()); },
 
     add() {
         const price = parseFloat(String(this.form.price).replace(',', '.'));
@@ -111,9 +165,47 @@ Alpine.data('market', (cfg) => ({
     },
     step(i, d) { i.qty = Math.max(1, i.qty + d); },
     remove(i) { this.items = this.items.filter(x => x.id !== i.id); },
-    clear() { if (this.items.length && confirm('¿Vaciar la lista?')) { this.items = []; this.budget = ''; } },
+    clear() { if (this.items.length && confirm('¿Vaciar la lista?')) { this.items = []; this.budget = ''; this.budgetAsked = false; this.alert = null; } },
     openSave() { this.final = this.total.toFixed(2); this.sheet = true; },
     payload() { return JSON.stringify(this.items.map(i => ({ name: i.name, qty: i.qty, price: i.base }))); },
+}));
+
+// Foto de la factura: la reduce en el teléfono (sube rápido con poca señal) antes de enviarla
+Alpine.data('receiptPicker', () => ({
+    preview: null,
+    busy: false,
+    async pick(e) {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        this.busy = true;
+        let out = file;
+        try {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.src = url;
+            await img.decode();
+            const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = document.createElement('canvas');
+            c.width = Math.round(img.naturalWidth * k);
+            c.height = Math.round(img.naturalHeight * k);
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            URL.revokeObjectURL(url);
+            const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+            if (blob) out = new File([blob], 'factura.jpg', { type: 'image/jpeg' });
+        } catch (err) {} // si el navegador no puede procesarla, se envía tal cual
+        const dt = new DataTransfer();
+        dt.items.add(out);
+        this.$refs.file.files = dt.files;
+        if (this.preview) URL.revokeObjectURL(this.preview);
+        this.preview = URL.createObjectURL(out);
+        this.busy = false;
+    },
+    drop() {
+        this.$refs.file.value = '';
+        URL.revokeObjectURL(this.preview);
+        this.preview = null;
+    },
 }));
 
 // Inclinación 3D de una tarjeta según el puntero

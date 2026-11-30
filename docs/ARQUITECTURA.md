@@ -35,6 +35,8 @@ routes/web.php → Controllers → Services → Models (Eloquent) → BD
 6. **Metas.** `GoalAdvisor` estima cuánto se puede apartar descontando gastos fijos y planificados pendientes del mes actual.
 7. **Tasa.** `RateService` consulta ve.dolarapi.com cada hora y guarda histórico; si falla, usa el último valor.
 
+8. **Fotos de facturas.** `ReceiptStorage` reduce y vuelve a codificar la imagen (sin metadatos) y la guarda en el disco privado (`storage/app/private/receipts/{hogar}`). Solo se sirve por `ReceiptController` a miembros del hogar y se borra junto con el gasto. Requiere la extensión GD.
+
 ## Tareas programadas
 
 Definidas en `routes/console.php` (ver README). Incluyen un latido por minuto para verificar el cron con `php artisan cron:status`.

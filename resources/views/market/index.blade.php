@@ -35,7 +35,7 @@
     </div>
 
     {{-- ===== Modo: solo el total de la factura ===== --}}
-    <form x-show="flow === 'total'" x-cloak method="POST" action="{{ route('market.store') }}" x-data="moneyForm({{ $rate ?? 'null' }})" class="card rise grid gap-3 p-4">
+    <form x-show="flow === 'total'" x-cloak method="POST" action="{{ route('market.store') }}" enctype="multipart/form-data" x-data="moneyForm({{ $rate ?? 'null' }})" class="card rise grid gap-3 p-4">
         @csrf
         <h2 class="font-extrabold">Total de la factura</h2>
         <div class="grid grid-cols-[1fr_auto] gap-2">
@@ -55,12 +55,58 @@
             <div><label class="label" for="t-date">Fecha</label><input id="t-date" type="date" name="date" class="field" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}" required></div>
             <div><label class="label" for="t-note">Nota <span class="font-medium">(opcional)</span></label><input id="t-note" name="note" class="field" maxlength="140"></div>
         </div>
+        @include('partials._receipt')
         <button class="btn btn-primary mt-1 w-full"><x-icon name="check"/> Guardar gasto</button>
     </form>
 
     {{-- ===== Modo: detallar productos ===== --}}
     <div x-show="flow === 'detail'" x-cloak>
-        <section class="card p-4">
+        {{-- Primero: presupuesto de la compra (opcional) --}}
+        <form x-show="!budgetAsked || editBudget" x-cloak @submit.prevent="start(true)" class="card rise p-5" novalidate>
+            <h2 class="text-lg font-extrabold">¿Cuánto piensas gastar en esta compra?</h2>
+            <p class="mt-1 text-sm text-muted">Es opcional. Si lo indicas, te avisamos cuando te estés acercando y si te pasas.</p>
+            <div class="mt-4 flex gap-2">
+                <label class="sr-only" for="m-budget">Presupuesto de esta compra</label>
+                <input id="m-budget" x-ref="budget" x-model="budget" class="field num min-w-0 flex-1 text-2xl font-extrabold" inputmode="decimal" autocomplete="off" placeholder="0.00">
+                @if($ve)
+                <div class="inline-flex shrink-0 rounded-xl bg-surface2 p-1 text-sm font-bold" role="radiogroup" aria-label="Moneda del presupuesto">
+                    <button type="button" role="radio" :aria-checked="budgetCur === 'USD'" @click="budgetCur = 'USD'" :class="budgetCur === 'USD' ? 'bg-surface shadow-sm' : 'text-muted'" class="min-h-10 rounded-lg px-3">USD $</button>
+                    <button type="button" role="radio" :aria-checked="budgetCur === 'VES'" @click="budgetCur = 'VES'" :class="budgetCur === 'VES' ? 'bg-surface shadow-sm' : 'text-muted'" class="min-h-10 rounded-lg px-3">Bs</button>
+                </div>
+                @else
+                <span class="chip shrink-0 self-center bg-surface2 text-muted">{{ base_currency() }}</span>
+                @endif
+            </div>
+            @if($ve)<p class="num mt-1.5 min-h-5 text-sm font-medium text-muted" x-text="limit === null ? '' : (budgetCur === 'VES' ? '≈ ' + fmt(limit) : '≈ ' + ves(limit))"></p>@endif
+            @if($monthLeft)
+            <button type="button" class="mt-2 min-h-11 rounded-xl border border-line px-3 text-left text-sm hover:border-brand" @click="budgetCur = '{{ base_currency() }}'; budget = '{{ number_format($monthLeft, 2, '.', '') }}'">
+                Usar lo que queda de Mercado este mes: <b class="num">{{ money($monthLeft) }}</b>
+            </button>
+            @endif
+            <div class="mt-4 grid gap-2 sm:grid-cols-2">
+                <button class="btn btn-primary min-h-12" :disabled="limit === null" :class="limit === null && 'opacity-50'"><x-icon name="check"/> Usar este presupuesto</button>
+                <button type="button" class="btn min-h-12 border border-line bg-surface" @click="start(false)">Seguir sin presupuesto</button>
+            </div>
+        </form>
+
+        <div x-show="budgetAsked && !editBudget">
+        <section class="card p-4" aria-label="Presupuesto de la compra">
+            <div class="flex items-center justify-between gap-3">
+                <p class="min-w-0 text-sm font-bold" x-text="limit === null ? 'Compra sin presupuesto' : 'Presupuesto: ' + fmt(limit)"></p>
+                <button type="button" class="min-h-10 shrink-0 text-sm font-bold text-brand" @click="askBudget()" x-text="limit === null ? 'Poner presupuesto' : 'Cambiar'"></button>
+            </div>
+            <div x-show="left !== null">
+                <div class="h-2.5 overflow-hidden rounded-full bg-surface2" role="progressbar" :aria-valuenow="Math.round(pct)" aria-valuemin="0" aria-valuemax="100" aria-label="Uso del presupuesto de la compra">
+                    <div class="h-full rounded-full transition-all" :style="`width:${pct}%;background:${level === 'over' ? 'var(--expense)' : (level === 'ok' ? 'var(--brand)' : 'var(--warn)')}`"></div>
+                </div>
+                <p class="num mt-1.5 flex items-center gap-1.5 text-sm font-bold" :class="level === 'over' ? 'text-expense' : (level === 'ok' ? 'text-muted' : 'text-warn')">
+                    <span x-show="level !== 'ok'"><x-icon name="alert" class="size-4"/></span>
+                    <span x-text="status"></span>
+                </p>
+            </div>
+        </section>
+
+        <section class="card mt-3 p-4">
             <label class="label !mb-1" for="m-place">¿Dónde estás comprando? <span class="font-medium">(opcional)</span></label>
             <input id="m-place" x-model="place" list="all-places" class="field" maxlength="60" autocomplete="off" placeholder="Ej: Mercado municipal, Gama…">
         </section>
@@ -101,18 +147,8 @@
                 <button class="btn btn-primary h-11 flex-1"><x-icon name="plus"/> Agregar</button>
             </div>
             <p class="mt-2 text-sm font-bold text-expense" x-show="error" x-text="error" role="alert"></p>
+            <p class="num mt-2 text-sm font-bold" x-show="upcoming" x-cloak :class="upcoming?.level === 'over' ? 'text-expense' : 'text-warn'" x-text="upcoming?.text" aria-live="polite"></p>
         </form>
-
-        <section class="card mt-3 p-4">
-            <label class="label !mb-1" for="m-budget">Presupuesto de esta compra <span class="font-medium">(opcional)</span></label>
-            <input id="m-budget" x-model="budget" class="field num" inputmode="decimal" placeholder="¿Cuánto piensas gastar? ({{ base_currency() }})">
-            <div x-show="left !== null" x-cloak class="mt-3">
-                <div class="h-2.5 overflow-hidden rounded-full bg-surface2" role="progressbar" :aria-valuenow="Math.round(pct)" aria-valuemin="0" aria-valuemax="100" aria-label="Uso del presupuesto de la compra">
-                    <div class="h-full rounded-full transition-all" :style="`width:${pct}%;background:${left < 0 ? 'var(--expense)' : (pct > 80 ? 'var(--warn)' : 'var(--brand)')}`"></div>
-                </div>
-                <p class="num mt-1.5 text-sm font-bold" :class="left < 0 ? 'text-expense' : 'text-muted'" x-text="left < 0 ? 'Te pasaste por ' + fmt(-left) : 'Te quedan ' + fmt(left)"></p>
-            </div>
-        </section>
 
         <section class="mt-3">
             <div class="mb-1 flex items-center justify-between px-1">
@@ -143,13 +179,28 @@
             </ul>
         </section>
 
+        </div>
+
+        {{-- Aviso al acercarse o pasarse del presupuesto --}}
+        <div x-show="alert && !sheet" x-cloak x-transition class="fixed inset-x-3 top-20 z-[55] mx-auto max-w-md" role="alert">
+            <div class="card flex items-start gap-3 p-4 shadow-xl" :style="`border:2px solid var(${alert?.level === 'over' ? '--expense' : '--warn'})`">
+                <span class="mt-0.5 shrink-0" :class="alert?.level === 'over' ? 'text-expense' : 'text-warn'"><x-icon name="alert" class="size-6"/></span>
+                <div class="min-w-0 flex-1">
+                    <p class="font-extrabold" x-text="alert?.title"></p>
+                    <p class="num text-sm text-muted" x-text="status + ' · llevas ' + fmt(total) + ' de ' + fmt(limit || 0)"></p>
+                </div>
+                <button type="button" class="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-surface2" @click="alert = null" aria-label="Cerrar aviso"><x-icon name="x"/></button>
+            </div>
+        </div>
+
         {{-- Barra de total (siempre visible) --}}
-        <div class="fixed inset-x-0 bottom-[3.6rem] z-40 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur lg:bottom-0 lg:left-64">
+        <div x-show="budgetAsked && !editBudget" class="fixed inset-x-0 bottom-[3.6rem] z-40 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur lg:bottom-0 lg:left-64">
             <div class="mx-auto flex max-w-5xl items-center gap-3">
                 <div class="min-w-0 flex-1 leading-tight">
                     <p class="text-xs font-bold text-muted">Total aproximado</p>
                     <p class="num text-2xl font-extrabold" x-text="fmt(total)"></p>
                     @if($ve)<p class="num text-xs font-medium text-muted" x-text="ves(total)"></p>@endif
+                    <p class="num truncate text-xs font-bold" x-show="left !== null" :class="level === 'over' ? 'text-expense' : (level === 'ok' ? 'text-brand' : 'text-warn')" x-text="status"></p>
                 </div>
                 <button type="button" class="btn btn-primary h-12" :disabled="!items.length" :class="!items.length && 'opacity-50'" @click="openSave()"><x-icon name="check"/> Guardar gasto</button>
             </div>
@@ -157,9 +208,10 @@
 
         {{-- Confirmar y guardar --}}
         <div x-show="sheet" x-cloak class="fixed inset-0 z-[60] grid items-end bg-black/50 sm:place-items-center" @click.self="sheet = false" @keydown.escape.window="sheet = false" role="dialog" aria-modal="true" aria-label="Guardar compra como gasto">
-            <form method="POST" action="{{ route('market.store') }}" class="card max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-b-none p-5 sm:rounded-b-[1.1rem]" x-transition>
+            <form method="POST" action="{{ route('market.store') }}" enctype="multipart/form-data" class="card max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-b-none p-5 sm:rounded-b-[1.1rem]" x-transition>
                 @csrf
                 <input type="hidden" name="items_json" :value="payload()">
+                <input type="hidden" name="budget" :value="limit" :disabled="limit === null">
                 <div class="mb-3 flex items-center justify-between">
                     <h2 class="text-lg font-extrabold">Guardar compra</h2>
                     <button type="button" @click="sheet = false" class="grid size-10 place-items-center rounded-lg hover:bg-surface2" aria-label="Cerrar"><x-icon name="x"/></button>
@@ -169,6 +221,8 @@
                         <label class="label" for="s-amount">Total pagado ({{ base_currency() }})</label>
                         <input id="s-amount" name="amount" x-model="final" type="number" step="0.01" min="0.01" inputmode="decimal" class="field num text-xl font-extrabold" required>
                         <p class="mt-1 text-xs text-muted">Ajústalo al monto real de la factura si es distinto del aproximado.</p>
+                        <p class="num mt-1 text-sm font-bold" x-show="limit !== null && parseFloat(final) > 0" :class="parseFloat(final) > limit ? 'text-expense' : 'text-brand'"
+                           x-text="parseFloat(final) > limit ? 'Te pasaste del presupuesto por ' + fmt(round(parseFloat(final) - limit)) : 'Dentro del presupuesto: te sobran ' + fmt(round((limit || 0) - (parseFloat(final) || 0)))"></p>
                     </div>
                     <div>
                         <label class="label" for="s-place">Mercado o tienda <span class="font-medium">(opcional)</span></label>
@@ -180,6 +234,7 @@
                         <div><label class="label" for="s-note">Nota <span class="font-medium">(opcional)</span></label><input id="s-note" name="note" class="field" maxlength="140"></div>
                     </div>
                 </div>
+                <div class="mt-3">@include('partials._receipt')</div>
                 <button class="btn btn-primary mt-5 w-full">Guardar gasto</button>
             </form>
         </div>

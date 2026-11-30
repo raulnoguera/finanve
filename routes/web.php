@@ -12,6 +12,7 @@ use App\Http\Controllers\MarketController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\PersonController;
 use App\Http\Controllers\RateController;
+use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ShareController;
 use App\Http\Controllers\SharedController;
 use App\Http\Controllers\ShareRequestController;
@@ -41,6 +42,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/movimientos/{transaction}/compartir', [ShareController::class, 'store'])->name('transactions.share');
     Route::post('/movimientos/{transaction}/confirmar', [TransactionController::class, 'confirm'])->name('transactions.confirm');
     Route::delete('/movimientos/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
+    Route::get('/movimientos/{transaction}/factura', [ReceiptController::class, 'show'])->name('receipts.show');
+    Route::post('/movimientos/{transaction}/factura', [ReceiptController::class, 'store'])->name('receipts.store');
+    Route::delete('/movimientos/{transaction}/factura', [ReceiptController::class, 'destroy'])->name('receipts.destroy');
 
     Route::get('/mercado', [MarketController::class, 'index'])->name('market.index');
     Route::post('/mercado', [MarketController::class, 'store'])->name('market.store');

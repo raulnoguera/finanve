@@ -28,6 +28,13 @@
                         @endforeach
                     </ul>
                 @endif
+                @if($t->shopping_budget)
+                    @php $diff = round($t->shopping_budget - ($t->total_amount ?? $t->amount), 2); @endphp
+                    <p class="num mt-0.5 text-xs font-bold {{ $diff < 0 ? 'text-expense' : 'text-brand' }}">{{ $diff < 0 ? 'Te pasaste por '.money(-$diff) : 'Te sobraron '.money($diff) }} <span class="block font-medium text-muted">de {{ money($t->shopping_budget) }} presupuestados</span></p>
+                @endif
+                @if($t->receipt_path)
+                    <a href="{{ route('receipts.show', $t) }}" target="_blank" rel="noopener" class="mt-0.5 inline-flex min-h-9 items-center gap-1.5 text-xs font-bold text-brand"><x-icon name="receipt" class="size-4"/> Ver factura</a>
+                @endif
                 @if(!empty($t->items))
                     <details class="mt-1 text-xs">
                         <summary class="cursor-pointer font-bold text-brand">{{ count($t->items) }} {{ count($t->items) === 1 ? 'producto' : 'productos' }}</summary>
@@ -122,6 +129,24 @@
                                         <label class="ml-auto flex items-center gap-2 text-xs text-muted">Pagar antes de <input type="date" name="due_date" class="rounded-lg border border-line bg-surface px-2 py-1 text-xs"></label>
                                     </div>
                                 </form>
+                            </div>
+                            @endif
+                            @if($t->type === 'expense')
+                            <div class="basis-full" x-data="{ photo: false }">
+                                <button type="button" class="min-h-9 text-xs font-bold text-brand" @click="photo = !photo" :aria-expanded="photo">{{ $t->receipt_path ? 'Cambiar foto de la factura' : 'Agregar foto de la factura' }}</button>
+                                <div x-show="photo" x-cloak class="mt-1 rounded-xl border border-line bg-surface2 p-3">
+                                    <form method="POST" action="{{ route('receipts.store', $t) }}" enctype="multipart/form-data" class="grid gap-2">
+                                        @csrf
+                                        @include('partials._receipt', ['required' => true])
+                                        <button class="btn btn-primary !min-h-10">Guardar foto</button>
+                                    </form>
+                                    @if($t->receipt_path)
+                                    <form method="POST" action="{{ route('receipts.destroy', $t) }}" onsubmit="return confirm('¿Quitar la foto de la factura?')">
+                                        @csrf @method('DELETE')
+                                        <button class="mt-1 min-h-10 text-xs font-bold text-expense">Quitar foto actual</button>
+                                    </form>
+                                    @endif
+                                </div>
                             </div>
                             @endif
                             <form method="POST" action="{{ route('transactions.update', $t) }}">
