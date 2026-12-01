@@ -10,14 +10,16 @@
         <h2 class="text-xl font-extrabold tracking-tight">¿Cómo quieres registrar tu compra?</h2>
         <p class="mt-1 text-sm text-muted">Puedes cambiar de opción cuando quieras.</p>
         <div class="mt-4 grid gap-3 sm:grid-cols-2">
-            <button type="button" @click="flow = 'detail'" class="card group flex min-h-28 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-brand hover:shadow-md">
-                <span class="grid size-14 shrink-0 place-items-center rounded-2xl text-white shadow-[0_4px_0_rgba(4,90,66,.5)]" style="background:linear-gradient(135deg,#34d399,#0b8f6a)"><x-icon name="cart" class="size-7"/></span>
+            <button type="button" @click="flow = 'detail'" class="group relative flex min-h-36 items-center gap-4 rounded-[1.1rem] p-5 text-left text-white shadow-[0_6px_0_#044433,0_14px_28px_rgba(6,95,70,.3)] transition hover:-translate-y-0.5 active:translate-y-0.5 sm:col-span-2" style="background:linear-gradient(135deg,#087a5a,#065f46)">
+                <span class="grid size-16 shrink-0 place-items-center rounded-2xl bg-white" style="color:#065f46"><x-icon name="cart" class="size-9"/></span>
                 <span class="min-w-0 flex-1 leading-snug">
-                    <span class="block text-base font-extrabold">Detallar los productos</span>
-                    <span class="block text-sm text-muted">Anota cada producto con su precio y ve el total mientras compras.</span>
+                    <span class="mb-1 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-bold">Recomendado</span>
+                    <span class="block text-xl font-extrabold">Detallar los productos</span>
+                    <span class="block text-sm font-medium">Anota cada producto con su precio y ve el total mientras compras.</span>
                 </span>
+                <x-icon name="chev-right" class="size-6 shrink-0"/>
             </button>
-            <button type="button" @click="flow = 'total'" class="card group flex min-h-28 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-info hover:shadow-md">
+            <button type="button" @click="flow = 'total'" class="card group flex min-h-24 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-info hover:shadow-md sm:col-span-2">
                 <span class="grid size-14 shrink-0 place-items-center rounded-2xl text-white shadow-[0_4px_0_rgba(49,46,129,.45)]" style="background:linear-gradient(135deg,#818cf8,#4f46e5)"><x-icon name="receipt" class="size-7"/></span>
                 <span class="min-w-0 flex-1 leading-snug">
                     <span class="block text-base font-extrabold">Solo el total de la factura</span>
@@ -27,21 +29,29 @@
         </div>
     </section>
 
-    {{-- Barra de modo --}}
-    <div x-show="flow !== null" x-cloak class="mb-3 flex items-center justify-between gap-2 rounded-xl bg-surface2 px-3 py-2 text-sm">
-        <span class="flex items-center gap-2 font-bold"><x-icon :name="'cart'" class="size-4 text-brand" x-show="flow === 'detail'"/><x-icon name="receipt" class="size-4 text-info" x-show="flow === 'total'"/>
-            <span x-text="flow === 'detail' ? 'Detallando productos' : 'Solo el total'"></span></span>
-        <button type="button" class="min-h-10 shrink-0 font-bold text-brand" @click="flow = flow === 'detail' ? 'total' : 'detail'" x-text="flow === 'detail' ? 'Solo el total' : 'Detallar'"></button>
+    {{-- Selector de modo: "Detallar mercado" se destaca aunque no esté elegido --}}
+    <div x-show="flow !== null" x-cloak class="mb-4 grid grid-cols-[1.35fr_1fr] gap-2" role="group" aria-label="Cómo registrar la compra">
+        <button type="button" @click="flow = 'detail'" :aria-pressed="flow === 'detail'" class="flex min-h-14 items-center justify-center gap-2 rounded-2xl border-2 px-2 text-base font-extrabold leading-tight transition"
+                :class="flow === 'detail' ? 'border-transparent text-white shadow-[0_4px_0_#044433]' : 'border-brand bg-brand-soft text-brand'"
+                :style="flow === 'detail' ? 'background:linear-gradient(135deg,#087a5a,#065f46)' : ''">
+            <x-icon name="cart" class="size-6 shrink-0"/> Detallar mercado
+        </button>
+        <button type="button" @click="flow = 'total'" :aria-pressed="flow === 'total'" class="flex min-h-14 items-center justify-center gap-2 rounded-2xl border-2 bg-surface px-2 text-sm font-bold leading-tight transition"
+                :class="flow === 'total' ? 'border-info text-info' : 'border-line text-muted'">
+            <x-icon name="receipt" class="size-5 shrink-0"/> Solo el total
+        </button>
     </div>
 
     {{-- ===== Modo: solo el total de la factura ===== --}}
-    <form x-show="flow === 'total'" x-cloak method="POST" action="{{ route('market.store') }}" enctype="multipart/form-data" x-data="moneyForm({{ $rate ?? 'null' }})" class="card rise grid gap-3 p-4">
+    <form x-show="flow === 'total'" x-cloak method="POST" action="{{ route('market.store') }}" enctype="multipart/form-data" x-data="moneyForm({{ $rate ?? 'null' }}, { parse: parseAmount })" class="card rise grid gap-3 p-4">
         @csrf
         <h2 class="font-extrabold">Total de la factura</h2>
         <div class="grid grid-cols-[1fr_auto] gap-2">
             <div>
                 <label class="label" for="t-amount">Total pagado</label>
-                <input id="t-amount" name="amount" x-model="amount" type="number" step="0.01" min="0.01" inputmode="decimal" class="field num text-xl font-extrabold" placeholder="0.00" required>
+                <input id="t-amount" x-model="amount" type="text" inputmode="decimal" autocomplete="off" class="field num text-xl font-extrabold" placeholder="0.00" required
+                       x-effect="$el.setCustomValidity(amount && !(parseAmount(amount) > 0) ? 'Escribe un monto válido' : '')">
+                <input type="hidden" name="amount" :value="parseAmount(amount) || ''">
             </div>
             <div><label class="label" for="t-cur">Moneda</label><x-currency-select id="t-cur" model="currency"/></div>
         </div>
@@ -219,10 +229,12 @@
                 <div class="grid gap-3">
                     <div>
                         <label class="label" for="s-amount">Total pagado ({{ base_currency() }})</label>
-                        <input id="s-amount" name="amount" x-model="final" type="number" step="0.01" min="0.01" inputmode="decimal" class="field num text-xl font-extrabold" required>
+                        <input id="s-amount" x-model="final" type="text" inputmode="decimal" autocomplete="off" class="field num text-xl font-extrabold" required
+                               x-effect="$el.setCustomValidity(final && !(parseAmount(final) > 0) ? 'Escribe un monto válido' : '')">
+                        <input type="hidden" name="amount" :value="parseAmount(final) || ''">
                         <p class="mt-1 text-xs text-muted">Ajústalo al monto real de la factura si es distinto del aproximado.</p>
-                        <p class="num mt-1 text-sm font-bold" x-show="limit !== null && parseFloat(final) > 0" :class="parseFloat(final) > limit ? 'text-expense' : 'text-brand'"
-                           x-text="parseFloat(final) > limit ? 'Te pasaste del presupuesto por ' + fmt(round(parseFloat(final) - limit)) : 'Dentro del presupuesto: te sobran ' + fmt(round((limit || 0) - (parseFloat(final) || 0)))"></p>
+                        <p class="num mt-1 text-sm font-bold" x-show="limit !== null && parseAmount(final) > 0" :class="parseAmount(final) > limit ? 'text-expense' : 'text-brand'"
+                           x-text="parseAmount(final) > limit ? 'Te pasaste del presupuesto por ' + fmt(round(parseAmount(final) - limit)) : 'Dentro del presupuesto: te sobran ' + fmt(round((limit || 0) - (parseAmount(final) || 0)))"></p>
                     </div>
                     <div>
                         <label class="label" for="s-place">Mercado o tienda <span class="font-medium">(opcional)</span></label>

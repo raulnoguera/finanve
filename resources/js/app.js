@@ -20,6 +20,23 @@ Alpine.data('theme', () => ({
     },
 }));
 
+// Lee montos como se escriben aquí: "2.000", "1.500,50", "1,500.50" o "10,5".
+// Un separador seguido de exactamente 3 cifras es de miles (los precios no llevan 3 decimales).
+window.parseAmount = (value) => {
+    let s = String(value ?? '').replace(/\s/g, '');
+    if (!/^(?=.*\d)[\d.,]+$/.test(s)) return NaN;
+    const dot = s.lastIndexOf('.'), comma = s.lastIndexOf(',');
+    if (dot >= 0 && comma >= 0) {
+        const dec = dot > comma ? '.' : ',';
+        s = s.split(dec === '.' ? ',' : '.').join('').replace(dec, '.');
+    } else if (/^[1-9]\d{0,2}([.,])\d{3}(\1\d{3})*$/.test(s)) {
+        s = s.replace(/[.,]/g, '');
+    } else {
+        s = s.replace(',', '.');
+    }
+    return /^(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
+};
+
 // Formulario de movimiento con equivalencia en vivo USD <-> Bs
 const moneyFormDef = (rate, defaults = {}) => ({
     rate,
@@ -27,9 +44,10 @@ const moneyFormDef = (rate, defaults = {}) => ({
     newCat: false,
     currency: 'USD',
     amount: '',
+    parse: parseFloat,          // el mercado usa parseAmount (acepta puntos de miles)
     ...defaults,
     get hint() {
-        const n = parseFloat(this.amount);
+        const n = this.parse(this.amount);
         if (!n || !this.rate) return '';
         return this.currency === 'USD'
             ? '≈ Bs ' + (n * this.rate).toLocaleString('es-VE', { maximumFractionDigits: 2 })
@@ -37,6 +55,40 @@ const moneyFormDef = (rate, defaults = {}) => ({
     },
 });
 Alpine.data('moneyForm', moneyFormDef);
+
+// Gasto fijo: muestra qué campos aplican y adelanta cuántas cuotas se crearán y en qué fechas
+Alpine.data('cuotas', (cfg) => ({
+    ...cfg,
+    amount: '',
+    init() {
+        const input = this.$el.closest('form')?.querySelector('input[name=amount]');
+        if (!input) return;
+        this.amount = input.value;
+        input.addEventListener('input', () => (this.amount = input.value));
+    },
+    get count() { return parseInt(this.n, 10) || 0; },
+    // Solo el mensual sin límite se define por "día del mes"; con cuotas se pide la fecha de la primera
+    get dayOfMonth() { return this.f === 'monthly' && !this.count; },
+    get preview() {
+        const n = this.count;
+        // Con periodos las fechas dependen de la duración: no se adelantan aquí
+        if (n < 1 || n > 120 || !this.start || (this.f !== 'monthly' && this.duration)) return '';
+        const months = { monthly: 1, bimonthly: 2, quarterly: 3, cuatrimestral: 4, semestral: 6, annual: 12 }[this.f];
+        const every = parseInt(this.every, 10);
+        if (!months && !every) return '';
+        const [y, m, d] = this.start.split('-').map(Number);
+        const at = (i) => months
+            ? new Date(y, m - 1 + i * months, Math.min(d, new Date(y, m + i * months, 0).getDate()))
+            : new Date(y, m - 1, d + i * every);
+        const date = (x) => x.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+        const value = parseFloat(this.amount);
+        const each = value ? (this.mode === 'total' && n > 1 ? value / n : value) : 0;
+        const money = each ? ' de ' + each.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + this.code : '';
+        return n === 1
+            ? `1 sola cuota${money}, el ${date(at(0))}.`
+            : `${n} cuotas${money}: la primera el ${date(at(0))} y la última el ${date(at(n - 1))}.`;
+    },
+}));
 
 // Deuda con detalles: copia las propiedades (incluidos getters) del formulario de montos y suma filas
 Alpine.data('debtForm', (rate) => {
@@ -72,8 +124,9 @@ Alpine.data('market', (cfg) => ({
         try {
             if (cfg.saved) localStorage.removeItem(this.key);
             const s = JSON.parse(localStorage.getItem(this.key) || 'null');
-            if (s) { this.items = s.items || []; this.budget = s.budget || ''; this.names = s.names || []; this.place = s.place || ''; this.flow = s.flow || null; this.budgetCur = s.budgetCur || cfg.base; this.budgetAsked = !!(s.budgetAsked || this.budget || this.items.length); }
-            if (this.items.length && !this.flow) this.flow = 'detail';
+            if (s) { this.items = s.items || []; this.budget = s.budget || ''; this.names = s.names || []; this.place = s.place || ''; this.budgetCur = s.budgetCur || cfg.base; this.budgetAsked = !!(s.budgetAsked || this.budget || this.items.length); }
+            // Solo se retoma una compra a medias; si no, se vuelve a mostrar la elección de modo
+            this.flow = this.items.length || this.budgetAsked ? 'detail' : null;
         } catch (e) {}
         const save = () => { try { localStorage.setItem(this.key, JSON.stringify({ items: this.items, budget: this.budget, budgetCur: this.budgetCur, budgetAsked: this.budgetAsked, names: this.names.slice(0, 60), place: this.place, flow: this.flow })); } catch (e) {} };
         this.$watch('items', save, { deep: true });
@@ -106,7 +159,7 @@ Alpine.data('market', (cfg) => ({
     get count() { return this.items.reduce((s, i) => s + i.qty, 0); },
     // Presupuesto de la compra, siempre en la moneda base
     get limit() {
-        const b = parseFloat(String(this.budget).replace(',', '.'));
+        const b = parseAmount(this.budget);
         if (!(b > 0) || (this.budgetCur === 'VES' && !cfg.rate)) return null;
         return this.round(this.budgetCur === 'VES' ? b / cfg.rate : b);
     },
@@ -127,7 +180,7 @@ Alpine.data('market', (cfg) => ({
     },
     // Aviso antes de agregar el producto que se está escribiendo
     get upcoming() {
-        const price = parseFloat(String(this.form.price).replace(',', '.'));
+        const price = parseAmount(this.form.price);
         if (this.limit === null || !(price > 0) || (this.mode === 'VES' && !cfg.rate)) return null;
         const base = this.round(this.mode === 'VES' ? price / cfg.rate : price);
         const total = this.round(this.total + base * Math.max(1, parseInt(this.form.qty) || 1));
@@ -153,7 +206,7 @@ Alpine.data('market', (cfg) => ({
     askBudget() { this.editBudget = true; this.alert = null; this.$nextTick(() => this.$refs.budget && this.$refs.budget.focus()); },
 
     add() {
-        const price = parseFloat(String(this.form.price).replace(',', '.'));
+        const price = parseAmount(this.form.price);
         if (!price || price <= 0) { this.error = 'Escribe el precio del producto.'; this.$refs.price.focus(); return; }
         this.error = '';
         const name = this.form.name.trim();

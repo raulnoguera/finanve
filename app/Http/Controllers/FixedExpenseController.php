@@ -77,7 +77,10 @@ class FixedExpenseController extends Controller
         $freq = $data['frequency'] ?? 'monthly';
         [, $unit, $count] = FixedModel::FREQUENCIES[$freq];
 
-        if ($freq === 'monthly') {
+        $installments = ! empty($data['installments']) ? (int) $data['installments'] : null;
+
+        // Mensual sin límite: vence un día fijo. Con cuotas (o cualquier otra frecuencia): desde la primera fecha.
+        if ($freq === 'monthly' && ! $installments) {
             if (empty($data['due_day'])) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['due_day' => 'Indica el día del mes en que vence.']);
             }
@@ -85,7 +88,7 @@ class FixedExpenseController extends Controller
             $dueDay = (int) $data['due_day'];
         } else {
             if (empty($data['start_date'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['start_date' => 'Indica la fecha del primer vencimiento.']);
+                throw \Illuminate\Validation\ValidationException::withMessages(['start_date' => 'Indica la fecha de la primera cuota.']);
             }
             if ($freq === 'days') {
                 if (empty($data['interval_days'])) {
@@ -102,15 +105,24 @@ class FixedExpenseController extends Controller
             throw \Illuminate\Validation\ValidationException::withMessages(['duration_months' => 'Para repetir el periodo indica cuántos meses dura.']);
         }
 
+        // Un periodo corto no debe recortar en silencio las cuotas pedidas
+        if ($duration && $installments) {
+            $fit = (new FixedModel(['interval_unit' => $unit, 'interval_count' => $count, 'start_date' => $start->toDateString(), 'installments' => $installments, 'duration_months' => $duration]))
+                ->schedule($start)->count();
+            if ($fit < $installments) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['installments' => "Con esa frecuencia, en {$duration} ".($duration == 1 ? 'mes' : 'meses').($fit === 1 ? ' solo cabe 1 cuota' : " solo caben {$fit} cuotas").". Deja vacía la duración del periodo para tener las {$installments}."]);
+            }
+        }
+
         // "Monto total": se divide entre las cuotas; `amount` queda como el valor de cada cuota
         $amount = (float) $data['amount'];
         $totalAmount = null;
-        if (($data['amount_mode'] ?? 'per_cuota') === 'total' && $freq !== 'monthly') {
-            if (empty($data['installments']) || (int) $data['installments'] < 2) {
+        if (($data['amount_mode'] ?? 'per_cuota') === 'total' && ($freq !== 'monthly' || $installments)) {
+            if ($installments < 2) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['installments' => 'Para dividir el total indica en cuántas cuotas se paga (2 o más).']);
             }
             $totalAmount = $amount;
-            $amount = round($totalAmount / (int) $data['installments'], 2);
+            $amount = round($totalAmount / $installments, 2);
         }
 
         $shares = \App\Support\ShareInput::parse($data);
@@ -119,7 +131,7 @@ class FixedExpenseController extends Controller
             'name' => $data['name'], 'amount' => $amount, 'total_amount' => $totalAmount, 'category_id' => $data['category_id'] ?? null,
             'person_id' => $data['person_id'] ?? null, 'due_day' => $dueDay,
             'interval_unit' => $unit, 'interval_count' => $count, 'start_date' => $start?->toDateString(),
-            'installments' => $freq === 'monthly' ? null : ($data['installments'] ?? null),
+            'installments' => $installments,
             'duration_months' => $duration,
             'repeat_months' => $duration && $r->boolean('repeat_term') ? $duration : null,
             'shares' => $shares ?: null,
@@ -161,11 +173,10 @@ class FixedExpenseController extends Controller
     {
         $this->own($r, $fixed);
 
-        // Cuotas compartidas futuras aún programadas (sin gasto real) y sin pagos: dejan de reflejarse a la otra persona.
-        // Lo anterior a hoy no se toca: el historial de meses pasados queda igual.
-        $fixed->debts()->whereNull('transaction_id')->whereDoesntHave('payments')
-            ->where(fn ($q) => $q->whereNull('fixed_due')->orWhereDate('fixed_due', '>=', today()->toDateString()))
-            ->get()->each->delete();
+        // Cuotas compartidas solo programadas (sin gasto real y sin pagos) nunca ocurrieron: se quitan todas,
+        // también las de fechas pasadas, para que la otra persona no las vea duplicadas.
+        // Lo que sí se pagó se conserva, así que el historial y los reportes no cambian.
+        $fixed->debts()->whereNull('transaction_id')->whereDoesntHave('payments')->get()->each->delete();
 
         // Eliminación suave: los meses pasados conservan sus pagos y reportes
         $fixed->update(['ended_at' => $fixed->ended_at ?? today(), 'active' => false]);

@@ -6,6 +6,7 @@ use App\Models\Debt;
 use App\Models\DebtPayment;
 use App\Services\Notifier;
 use App\Support\Money;
+use App\Support\ShareBoard;
 use Illuminate\Http\Request;
 
 class SharedController extends Controller
@@ -21,58 +22,24 @@ class SharedController extends Controller
 
     public function index(Request $r)
     {
-        $debts = $this->mine($r)->with(['payments.reporter', 'transaction.category.parent', 'user', 'linkedPerson.household', 'fixedExpense'])
-            ->orderByRaw('settled_at is null desc')->orderBy('due_date')->latest('id')->get();
+        $debts = $this->mine($r)->with(['payments.reporter', 'transaction.category.parent', 'user', 'linkedPerson.household', 'fixedExpense'])->get();
 
-        $toPay = $debts->where('kind', '!=', 'owe');
-        $toCollect = $debts->where('kind', 'owe');
+        $toPay = $debts->where('kind', '!=', 'owe')->values();
+        $toCollect = $debts->where('kind', 'owe')->values();
 
-        $collect = $toCollect->whereNull('settled_at')->groupBy(fn ($d) => $d->linkedPerson->household->currency())
-            ->map(fn ($g) => $g->sum(fn ($d) => $d->remaining()))
-            ->filter(fn ($v) => $v > 0.004)
-            ->map(fn ($v, $cur) => Money::format($v, $cur))->values();
+        // Lo vencido y lo de los próximos días, por moneda (cada familia lleva la suya)
+        $now = fn ($list) => $list->groupBy(fn ($d) => $d->linkedPerson->household->currency())
+            ->map(fn ($g, $cur) => [ShareBoard::dueNow($g), $cur])
+            ->filter(fn ($x) => $x[0] > 0.004)
+            ->map(fn ($x) => Money::format($x[0], $x[1]))->values();
 
-        $pending = $toPay->whereNull('settled_at')->groupBy(fn ($d) => $d->linkedPerson->household->currency())
-            ->map(fn ($g) => $g->sum(fn ($d) => $d->remaining()))
-            ->filter(fn ($v) => $v > 0.004)
-            ->map(fn ($v, $cur) => Money::format($v, $cur))->values();
-
-        // Gastos fijos compartidos contigo: serie, tu % y próximas cuotas
-        $series = $toPay->whereNotNull('fixed_expense_id')->groupBy('fixed_expense_id')->map(function ($g) {
-            $f = $g->first()->fixedExpense;
-            $next = $g->whereNull('settled_at')->sortBy('due_date')->first();
-
-            $cur = $g->first()->linkedPerson->household->currency();
-            $byDue = $g->keyBy(fn ($d) => $d->fixed_due?->toDateString());
-            $pctS = (float) $g->first()->percent;
-            $cuotas = $f ? $f->schedule()->map(function ($o) use ($byDue, $f, $pctS) {
-                $debt = $byDue->get($o['due']->toDateString());
-
-                return [
-                    'n' => $o['n'], 'of' => $o['of'], 'due' => $o['due'],
-                    'amount' => $debt?->amount ?? round($f->cuotaAmount($o['n'], $o['of']) * $pctS / 100, 2),
-                    'state' => ! $debt ? 'scheduled' : ($debt->settled_at ? 'paid' : ($debt->paid() > 0 ? 'partial' : 'pending')),
-                ];
-            })->values() : collect();
-
-            return [
-                'cuotas' => $cuotas, 'ends' => $cuotas->last()['due'] ?? null,
-                'name' => $f?->name ?? preg_replace('/^Gasto compartido: /', '', (string) $g->first()->note),
-                'label' => $f ? trim($f->frequencyLabel().' '.($f->termLabel() ?? '')) : null,
-                'percent' => $g->first()->percent, 'per' => $g->first()->amount,
-                'cur' => $g->first()->linkedPerson->household->currency(),
-                'owner' => $g->first()->user?->name,
-                'next' => $next?->due_date, 'open' => $g->whereNull('settled_at')->count(),
-            ];
-        })->values();
-
-        // Historial: partes ya saldadas y línea de tiempo de pagos (reportados por ti o confirmados)
+        // Historial: cada pago una sola vez, del más reciente al más antiguo
         $timeline = $debts->flatMap(fn ($d) => $d->payments->map(fn ($p) => ['debt' => $d, 'pay' => $p]))
             ->sortByDesc(fn ($x) => $x['pay']->date->toDateString().'|'.str_pad((string) $x['pay']->id, 10, '0', STR_PAD_LEFT))->values()->take(40);
 
         return view('shared.index', [
-            'debts' => $debts, 'active' => $debts->whereNull('settled_at')->values(), 'history' => $debts->whereNotNull('settled_at')->values(),
-            'timeline' => $timeline, 'pending' => $pending, 'collect' => $collect, 'series' => $series,
+            'debts' => $debts, 'timeline' => $timeline, 'pending' => $now($toPay), 'collect' => $now($toCollect),
+            'payGroups' => ShareBoard::groups($toPay), 'collectGroups' => ShareBoard::groups($toCollect),
         ]);
     }
 
@@ -107,6 +74,11 @@ class SharedController extends Controller
             $notifier->safely(fn () => $owner->notify(new \App\Notifications\SharedPaymentReportedNotification($payment, $cur)));
         }
 
-        return back()->with('ok', 'Pago registrado. '.($d->fresh('payments')->remaining() <= 0.004 ? '¡Tu parte quedó saldada!' : 'Gracias por avisar.'));
+        $rest = $d->fresh('payments')->remaining();
+        $who = $d->user?->name ?? 'quien compartió el gasto';
+
+        return back()->with('ok', 'Anotado: '.Money::format($amount, $d->linkedPerson->household->currency()).'. '
+            .($rest <= 0.004 ? 'Quedó pagado. ' : 'Falta '.Money::format($rest, $d->linkedPerson->household->currency()).'. ')
+            ."Ya le avisamos a {$who}; no hace falta anotarlo otra vez.");
     }
 }

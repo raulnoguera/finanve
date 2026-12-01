@@ -23,9 +23,10 @@ class FixedShareService
             $people = $h->people()->whereIn('id', $parts->keys())->get()->keyBy('id');
             $parts = $parts->filter(fn ($p, $id) => $people->has($id));
 
-            // Partes programadas que ya no corresponden (pausado, sin compartir o con otras personas)
+            // Partes programadas que ya no corresponden: pausado, sin compartir, otras personas
+            // o una fecha que dejó de ser vencimiento (se cambió el día o la frecuencia). Así no se duplican.
             Debt::where('fixed_expense_id', $f->id)->whereNull('transaction_id')->with('payments')->get()
-                ->filter(fn (Debt $d) => $d->paid() <= 0 && ! $parts->has($d->person_id))
+                ->filter(fn (Debt $d) => $d->paid() <= 0 && (! $parts->has($d->person_id) || ! $this->isDue($f, $d->fixed_due)))
                 ->each->delete();
 
             if ($parts->isEmpty()) {
@@ -70,6 +71,16 @@ class FixedShareService
         }
 
         return $created;
+    }
+
+    private function isDue(FixedExpense $f, $due): bool
+    {
+        if (! $due) {
+            return false;
+        }
+        $d = \Illuminate\Support\Carbon::parse($due)->startOfDay();
+
+        return $f->occurrencesBetween($d, $d)->isNotEmpty();
     }
 
     /** Valor de la cuota que vence en $due (la última absorbe el redondeo cuando hay "monto total"). */

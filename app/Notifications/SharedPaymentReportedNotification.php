@@ -30,6 +30,6 @@ class SharedPaymentReportedNotification extends Notification
                 : "**{$who}** reportó que pagó **".Money::format($p->amount, $this->currency)."** de {$what}.")
             ->line($left > 0.004 ? 'Todavía falta '.Money::format($left, $this->currency).'.' : ($received ? '**La deuda quedó saldada.**' : '**Su parte quedó saldada.**'))
             ->action('Ver en Deudas', url('/deudas'))
-            ->line('Si el pago no es correcto, puedes deshacerlo desde Deudas.');
+            ->line('Ya quedó registrado: no hace falta que lo anotes otra vez. Si no es correcto, puedes deshacerlo desde Deudas.');
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Carbon;
 use App\Models\ExchangeRate;
 use App\Models\Household;
 use App\Models\User;
@@ -714,7 +715,7 @@ class FinanzasTest extends TestCase
 
         // Aparece en Movimientos (pendiente) y en Deudas como "Me deben"
         $this->get('/movimientos')->assertOk()->assertSee('Ana 40 %')->assertSee('Pendiente');
-        $this->get('/deudas')->assertOk()->assertSee('40 % del gasto');
+        $this->get('/deudas')->assertOk()->assertSee('Gastos que compartes')->assertSee('40 %');
 
         // Pago parcial y total (seguimiento)
         $this->post("/deudas/{$d->id}/pagos", ['amount' => 150, 'currency' => 'USD']);
@@ -1012,7 +1013,7 @@ class FinanzasTest extends TestCase
             'share_person_id' => $ana->id, 'share_percent' => 50,
         ])->assertSessionHasNoErrors();
 
-        $this->get('/deudas')->assertOk()->assertSee('Cuotas programadas de gastos fijos compartidos')->assertSee('Gasto compartido: Colegio');
+        $this->get('/deudas')->assertOk()->assertSee('Gastos que compartes')->assertSee('Ana · Colegio');
     }
 
     public function test_gasto_fijo_compartido_lejano_programa_igual_la_proxima_cuota(): void
@@ -1028,7 +1029,7 @@ class FinanzasTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->assertSame(1, $h->debts()->count());
-        $this->get('/deudas')->assertOk()->assertSee('Gasto compartido: Universidad');
+        $this->get('/deudas')->assertOk()->assertSee('Ana · Universidad');
     }
 
     public function test_gasto_fijo_compartido_crea_la_parte_en_cada_pago_y_avisa_a_la_persona(): void
@@ -1041,25 +1042,28 @@ class FinanzasTest extends TestCase
             'household_id' => Household::create(['name' => 'Fam Ana'])->id, 'role' => 'owner']);
         $ana = $h->people()->create(['name' => 'Ana', 'relation' => 'hermano', 'color' => '#ec4899', 'user_id' => $cuenta->id]);
 
+        // Una cuota ya vencida: no está programada, así que se crea (y se avisa) al marcarla pagada
+        $vence = today()->subDay()->toDateString();
+
         $this->post('/gastos-fijos', [
-            'name' => 'Universidad de Ana', 'amount' => 1000, 'frequency' => 'cuatrimestral', 'start_date' => now()->startOfMonth()->toDateString(),
+            'name' => 'Universidad de Ana', 'amount' => 1000, 'frequency' => 'cuatrimestral', 'start_date' => $vence,
             'share_person_id' => $ana->id, 'share_percent' => 40,
         ])->assertSessionHasNoErrors();
         $fx = $h->fixedExpenses()->first();
         $this->assertSame($ana->id, $fx->share_person_id);
 
-        $this->post("/gastos-fijos/{$fx->id}/pagar", ['due' => now()->startOfMonth()->toDateString()])->assertSessionHasNoErrors();
+        $this->post("/gastos-fijos/{$fx->id}/pagar", ['due' => $vence])->assertSessionHasNoErrors();
 
-        $debt = $h->debts()->whereDate('fixed_due', now()->startOfMonth()->toDateString())->first();
+        $debt = $h->debts()->whereDate('fixed_due', $vence)->first();
         $this->assertSame('400.00', (string) $debt->amount);
         $this->assertSame($ana->id, $debt->person_id);
         $this->assertSame($h->transactions()->first()->id, $debt->transaction_id);
         Notification::assertSentTo($cuenta, ShareReceivedNotification::class);
 
         // Deshacer el pago: la cuota queda programada otra vez (sin gasto ligado), no se pierde el calendario
-        $this->delete("/gastos-fijos/{$fx->id}/pagos/".now()->startOfMonth()->toDateString());
+        $this->delete("/gastos-fijos/{$fx->id}/pagos/".$vence);
         $this->assertSame(0, $h->transactions()->count());
-        $this->assertNull($h->debts()->where('fixed_due', now()->startOfMonth()->toDateString())->first()?->transaction_id);
+        $this->assertNull($h->debts()->where('fixed_due', $vence)->first()?->transaction_id);
         $this->assertSame(0, $h->debts()->incurred()->whereNotNull('transaction_id')->count());
     }
 
@@ -1163,13 +1167,13 @@ class FinanzasTest extends TestCase
         $this->assertSame(3, $h->debts()->where('fixed_expense_id', $fx->id)->count());
 
         // El titular las ve aparte como "programadas" (no cuentan como "me deben" hasta pagar la cuota)
-        $this->get('/deudas')->assertOk()->assertSee('Cuotas programadas de gastos fijos compartidos')->assertSee('Universidad de Ana');
+        $this->get('/deudas')->assertOk()->assertSee('Gastos que compartes')->assertSee('Universidad de Ana');
 
         // Ana sí ve su calendario como gasto fijo
         auth()->logout();
         $this->actingAs($cuenta->fresh());
         $this->get('/compartidos')->assertOk()
-            ->assertSee('Tus gastos fijos compartidos')->assertSee('Universidad de Ana')->assertSee('Cada 21 días')->assertSee('durante 4 meses')
+            ->assertSee('Te toca pagar')->assertSee('Universidad de Ana')->assertSee('Cada 21 días')->assertSee('durante 4 meses')
             ->assertSee('$200.00')->assertSee('Gasto fijo');
 
         // Puede reportar un pago adelantado de una cuota programada
@@ -1232,7 +1236,7 @@ class FinanzasTest extends TestCase
         // Los reportes y el balance usan tu parte, no el total
         $this->get('/reportes')->assertOk()->assertSee('$600.00')->assertDontSee('$1,000.00');
         // No es una deuda "me deben" tuya: aparece en la sección de pagos compartidos
-        $this->get('/deudas')->assertOk()->assertSee('Pagos compartidos')->assertSee('40 % del gasto');
+        $this->get('/deudas')->assertOk()->assertSee('Gastos que compartes')->assertSee('40 %');
         $this->get('/')->assertOk();
 
         // Ana paga su parte → la cuota queda completada
@@ -1553,13 +1557,13 @@ class FinanzasTest extends TestCase
         $saldada->update(['settled_at' => now()]);
 
         // Titular: detalle (monto, %, fechas) y su historial
-        $this->get('/deudas')->assertOk()->assertSee('Registrada')->assertSee('$100.00')->assertSee('30 %')
-            ->assertSee('Historial')->assertSee('Saldadas (1)')->assertSee('Pagos');
+        $this->get('/deudas')->assertOk()->assertSee('Gastos que compartes')->assertSee('$100.00')->assertSee('30 %')
+            ->assertSee('Historial de pagos (1)')->assertSee('Viejo');
 
         // Ana: ve monto total del gasto, su %, su parte y su historial
         $this->actingAs($cuenta);
-        $this->get('/compartidos')->assertOk()->assertSee('Gasto total')->assertSee('Tu porcentaje')->assertSee('$100.00')->assertSee('30 %')
-            ->assertSee('Historial')->assertSee('Saldados (1)')->assertSee('Viejo');
+        $this->get('/compartidos')->assertOk()->assertSee('Tu parte')->assertSee('$100.00')->assertSee('30 %')
+            ->assertSee('Historial de pagos (1)')->assertSee('Viejo');
     }
 
     public function test_home_muestra_saldo_y_saldo_restando_lo_que_falta_pagar(): void
@@ -2108,6 +2112,100 @@ class FinanzasTest extends TestCase
 
         // 8) El selector muestra a tus personas
         $this->get('/deudas')->assertOk()->assertSee('¿Con quién?')->assertSee('Beto');
+    }
+
+    public function test_gastos_fijos_recreados_o_cambiados_no_duplican_las_cuotas_compartidas(): void
+    {
+        Notification::fake();
+        $u = $this->owner();
+        $h = $u->household;
+        $this->actingAs($u);
+        $cuenta = User::create(['name' => 'Ana Hermana', 'email' => 'dup@example.test', 'password' => 'password-123',
+            'household_id' => Household::create(['name' => 'Fam Ana'])->id, 'role' => 'owner']);
+        $ana = $h->people()->create(['name' => 'Ana', 'color' => '#ec4899', 'user_id' => $cuenta->id]);
+        $datos = fn (Carbon $inicio) => ['name' => 'Universidad', 'amount' => 100, 'frequency' => 'days', 'interval_days' => 21,
+            'start_date' => $inicio->toDateString(), 'installments' => 2, 'shares' => [['person_id' => $ana->id, 'percent' => 30]]];
+
+        $this->post('/gastos-fijos', $datos(today()))->assertSessionHasNoErrors();
+        $fx = $h->fixedExpenses()->first();
+        $this->assertSame(2, $h->debts()->count());
+
+        // Cambiar la fecha reemplaza las cuotas programadas, no las suma
+        $this->patch("/gastos-fijos/{$fx->id}", $datos(today()->addDays(3)))->assertSessionHasNoErrors();
+        $this->assertSame([today()->addDays(3)->toDateString(), today()->addDays(24)->toDateString()],
+            $h->debts()->orderBy('fixed_due')->get()->map(fn ($d) => $d->fixed_due->toDateString())->all());
+
+        // Eliminar y volver a crear: también desaparecen las que quedaron con fecha pasada sin pagarse
+        $this->travel(10)->days();
+        $this->delete("/gastos-fijos/{$fx->id}")->assertSessionHasNoErrors();
+        $this->assertSame(0, $h->debts()->count());
+
+        $this->post('/gastos-fijos', $datos(today()))->assertSessionHasNoErrors();
+        $this->assertSame(2, $h->debts()->count());
+
+        // Cada cuota aparece una sola vez para quien paga, con un solo botón principal
+        $this->actingAs($cuenta->fresh());
+        $html = $this->get('/compartidos')->assertOk()->assertSee('Ver todas las cuotas (2)')->getContent();
+        $this->assertSame(1, substr_count($html, '<article'));
+        $this->assertSame(1, substr_count($html, 'Ya pagué $30.00'));
+
+        // Pagada la primera, el botón pasa a la siguiente y el pago queda anotado una vez
+        $primera = $h->debts()->orderBy('fixed_due')->first();
+        $this->post("/compartidos/{$primera->id}/pagar", ['amount' => 30])->assertSessionHas('ok');
+        $this->post("/compartidos/{$primera->id}/pagar", ['amount' => 30])->assertSessionHas('ok', 'Esta parte ya está saldada.');
+        $this->assertSame(1, $primera->payments()->count());
+        $this->get('/compartidos')->assertOk()->assertSee('Historial de pagos (1)');
+    }
+
+    public function test_la_limpieza_borra_solo_las_cuotas_huerfanas_sin_pagos(): void
+    {
+        $u = $this->owner();
+        $h = $u->household;
+        $ana = $h->people()->create(['name' => 'Ana', 'color' => '#ec4899']);
+        $fx = $h->fixedExpenses()->create(['user_id' => $u->id, 'name' => 'Viejo', 'amount' => 100, 'due_day' => 5, 'interval_unit' => 'month', 'interval_count' => 1]);
+        $fila = fn (string $due) => $h->debts()->create(['user_id' => $u->id, 'kind' => 'shared', 'person' => 'Ana', 'person_id' => $ana->id, 'amount' => 30, 'percent' => 30, 'fixed_expense_id' => $fx->id, 'fixed_due' => $due]);
+        $huerfana = $fila('2026-01-05');
+        $pagada = $fila('2026-02-05');
+        $pagada->payments()->create(['amount' => 30, 'date' => today()]);
+        $suelta = $h->debts()->create(['user_id' => $u->id, 'kind' => 'lent', 'person' => 'Ana', 'amount' => 10]);
+        $fx->delete();
+
+        (require database_path('migrations/2026_11_30_120000_remove_orphan_scheduled_shares.php'))->up();
+
+        $this->assertNull($huerfana->fresh());
+        $this->assertNotNull($pagada->fresh());
+        $this->assertNotNull($suelta->fresh());
+    }
+
+    public function test_gasto_mensual_se_puede_pagar_en_el_numero_de_cuotas_elegido(): void
+    {
+        $u = $this->owner();
+        $h = $u->household;
+        $this->actingAs($u);
+        $primera = today()->addDays(3);
+
+        $this->get('/gastos-fijos')->assertOk()->assertSee('¿En cuántas cuotas?');
+        $this->post('/gastos-fijos', ['name' => 'Crédito', 'amount' => 600, 'frequency' => 'monthly', 'installments' => 6, 'amount_mode' => 'total'])
+            ->assertSessionHasErrors('start_date');
+        $this->post('/gastos-fijos', ['name' => 'Crédito', 'amount' => 600, 'frequency' => 'monthly', 'installments' => 6, 'amount_mode' => 'total', 'start_date' => $primera->toDateString()])
+            ->assertSessionHasNoErrors();
+
+        $fx = $h->fixedExpenses()->first();
+        $this->assertSame(6, $fx->installments);
+        $this->assertSame('100.00', (string) $fx->amount);
+        $this->assertSame('monthly', $fx->frequencyKey());
+        $this->assertCount(6, $fx->schedule());
+        $this->assertSame($primera->copy()->addMonthsNoOverflow(5)->toDateString(), $fx->endsOn()->toDateString());
+        $this->assertSame(0, $fx->occurrencesBetween($primera->copy()->addMonths(6), $primera->copy()->addMonths(12))->count());
+
+        // Quitar las cuotas lo devuelve a un mensual sin fin
+        $this->patch("/gastos-fijos/{$fx->id}", ['name' => 'Crédito', 'amount' => 100, 'frequency' => 'monthly', 'due_day' => 5])->assertSessionHasNoErrors();
+        $this->assertTrue($fx->fresh()->isMonthly());
+        $this->assertNull($fx->fresh()->installments);
+
+        // Un periodo en el que no caben las cuotas pedidas avisa en vez de crear una sola
+        $this->post('/gastos-fijos', ['name' => 'U', 'amount' => 100, 'frequency' => 'cuatrimestral', 'start_date' => $primera->toDateString(), 'installments' => 5, 'duration_months' => 4])
+            ->assertSessionHasErrors(['installments' => 'Con esa frecuencia, en 4 meses solo cabe 1 cuota. Deja vacía la duración del periodo para tener las 5.']);
     }
 
     public function test_mercado_guarda_presupuesto_y_foto_de_la_factura(): void

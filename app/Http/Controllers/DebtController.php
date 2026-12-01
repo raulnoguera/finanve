@@ -10,28 +10,29 @@ class DebtController extends Controller
 {
     public function index(Request $r)
     {
-        $all = $this->household($r)->debts()->with('payments.reporter', 'items.payment', 'transaction', 'linkedPerson.account')->orderByRaw('settled_at is null desc')->orderBy('due_date')->get();
-
-        // Cuotas de gastos fijos compartidos aún no pagadas por el titular: se ven aparte, con su calendario
-        $scheduled = $all->filter(fn ($d) => $d->fixed_expense_id && ! $d->transaction_id)->values();
-        $debts = $all->reject(fn ($d) => $d->fixed_expense_id && ! $d->transaction_id)->values();
+        $all = $this->household($r)->debts()->with('payments.reporter', 'items.payment', 'transaction.category.parent', 'linkedPerson.account', 'fixedExpense')->orderByRaw('settled_at is null desc')->orderBy('due_date')->get();
 
         $h = $this->household($r);
 
-        // Historial: lo ya saldado (sale de las listas activas) y todos los pagos, del más reciente al más antiguo
-        $history = $debts->whereNotNull('settled_at')->sortByDesc('settled_at')->values();
-        $debts = $debts->whereNull('settled_at')->values();
+        // Gastos compartidos (repartidos o cuotas de gastos fijos): una tarjeta por gasto y persona, aparte de las deudas sueltas
+        $isShare = fn ($d) => $d->kind === 'shared' || $d->fixed_expense_id;
+        $shares = $all->filter($isShare)->values();
+        $debts = $all->reject($isShare)->whereNull('settled_at')->values();
+
+        // Historial: cada pago una sola vez, del más reciente al más antiguo
         $timeline = $all->flatMap(fn ($d) => $d->payments->map(fn ($p) => ['debt' => $d, 'pay' => $p]))
             ->sortByDesc(fn ($x) => $x['pay']->date->toDateString().'|'.str_pad((string) $x['pay']->id, 10, '0', STR_PAD_LEFT))->values()->take(40);
 
         return view('debts.index', [
-            'history' => $history, 'timeline' => $timeline,
+            'timeline' => $timeline,
             'people' => $h->people()->where(fn ($q) => $q->whereNull('member_user_id')->orWhere('member_user_id', '!=', $r->user()->id))
                 ->orderBy('name')->get(),
             'owe' => $debts->where('kind', 'owe')->values(),
             'lent' => $debts->where('kind', 'lent')->values(),
-            'shared' => $debts->where('kind', 'shared')->values(),
-            'scheduled' => $scheduled,
+            'shareGroups' => \App\Support\ShareBoard::groups($shares),
+            'shareNow' => \App\Support\ShareBoard::dueNow($shares),
+            // Reembolsos de gastos fijos: también son "me deben", pero se muestran en las tarjetas de compartidos
+            'lentInShares' => (float) $shares->where('kind', 'lent')->whereNotNull('transaction_id')->sum(fn ($d) => $d->remaining()),
         ]);
     }
 

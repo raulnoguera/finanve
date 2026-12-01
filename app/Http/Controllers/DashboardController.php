@@ -44,7 +44,9 @@ class DashboardController extends Controller
             $sharedPending = \App\Models\Debt::whereIn('person_id', $linked)->whereIn('kind', ['lent', 'shared'])->whereNull('settled_at')
                 ->with('payments', 'linkedPerson.household')->get()
                 ->groupBy(fn ($d) => $d->linkedPerson->household->currency())
-                ->map(fn ($g, $cur) => \App\Support\Money::format($g->sum(fn ($d) => $d->remaining()), $cur))->values();
+                ->map(fn ($g, $cur) => [\App\Support\ShareBoard::dueNow($g), $cur])
+                ->filter(fn ($x) => $x[0] > 0.004)
+                ->map(fn ($x) => \App\Support\Money::format($x[0], $x[1]))->values();
         }
 
         $goalsCount = $h->goals()->count();

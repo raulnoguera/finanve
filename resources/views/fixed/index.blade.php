@@ -167,10 +167,10 @@
         @csrf
         <div class="sm:col-span-2">
             <label class="label" for="fx-name">Nombre</label>
-            <input id="fx-name" class="field" name="name" list="fx-suggested" maxlength="60" required placeholder="Ej: Alquiler">
+            <input id="fx-name" class="field" name="name" list="fx-suggested" maxlength="60" required placeholder="Ej: Alquiler" value="{{ old('name') }}">
             <datalist id="fx-suggested">@foreach($suggested as $s)<option value="{{ $s }}">@endforeach</datalist>
         </div>
-        <div><label class="label" for="fx-amount">Monto ({{ cur() }}) <span class="font-medium text-muted">si no es mensual, elige abajo si es por cuota o el total</span></label><input id="fx-amount" class="field num" name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></div>
+        <div><label class="label" for="fx-amount">Monto ({{ cur() }}) <span class="font-medium text-muted">si son cuotas, abajo eliges si es cada una o el total</span></label><input id="fx-amount" class="field num" name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" value="{{ old('amount') }}" required></div>
         @include('fixed._frequency', ['uid' => 'n'])
         <div class="sm:col-span-2">
             <label class="label" for="fx-cat">Categoría</label>
@@ -198,6 +198,6 @@
         @include('fixed._share', ['uid' => 'n'])
         <button class="btn btn-primary sm:col-span-2">Agregar</button>
     </form>
-    <p class="mt-3 text-xs text-muted">Si algo cambia de un pago a otro (por ejemplo la luz), usa <b>Otro monto</b> al marcarlo como pagado. Para pagos como la universidad (cuatrimestral o cada 21 días) elige la frecuencia y la fecha del primer vencimiento.</p>
+    <p class="mt-3 text-xs text-muted">Si algo cambia de un pago a otro (por ejemplo la luz), usa <b>Otro monto</b> al marcarlo como pagado. Si se paga en cuotas (un crédito, la universidad…), indica cuántas son y la fecha de la primera.</p>
 </section>
 </x-layouts.app>

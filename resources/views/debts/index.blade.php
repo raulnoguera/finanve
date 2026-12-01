@@ -1,15 +1,13 @@
 <x-layouts.app title="Deudas y préstamos">
 <div class="grid gap-4 md:grid-cols-2">
-@foreach(['owe' => ['Yo debo', $owe, 'text-expense', 'Pagar'], 'lent' => ['Me deben', $lent, 'text-income', 'Cobrar'], 'shared' => ['Pagos compartidos: lo que falta de los demás', $shared, 'text-brand', 'Registrar pago'], 'scheduled' => ['Cuotas programadas de gastos fijos compartidos', $scheduled, 'text-muted', 'Registrar pago']] as $kind => [$title, $list, $tone, $verb])
-    @continue(in_array($kind, ['shared', 'scheduled']) && $list->isEmpty())
-    @php $pending = $list->whereNull('settled_at')->sum(fn($d) => $d->remaining()); @endphp
+@foreach(['owe' => ['Yo debo', $owe, 'text-expense', 'Pagar'], 'lent' => ['Me deben', $lent, 'text-income', 'Cobrar']] as $kind => [$title, $list, $tone, $verb])
+    @php $pending = $list->sum(fn($d) => $d->remaining()); @endphp
     <section class="card p-5">
         <div class="flex items-center justify-between">
             <h2 class="font-extrabold">{{ $title }}</h2>
             <x-money :usd="$pending" :tone="$tone" size="text-lg" class="items-end"/>
         </div>
-        @if($kind === 'scheduled')<p class="mt-1 text-xs text-muted">Aún no marcas pagada la cuota del gasto fijo. Ya se le refleja a la otra persona en su cuenta.</p>@endif
-        @if($kind === 'shared')<p class="mt-1 text-xs text-muted">Cada persona paga su parte directamente. Aquí registras (o confirmas) cuándo lo hizo; el gasto se completa cuando todos pagan.</p>@endif
+        @if($kind === 'lent' && $lentInShares > 0.004)<p class="mt-1 text-xs text-muted">Además te deben <b class="text-ink">{{ money($lentInShares) }}</b> de gastos fijos compartidos (abajo).</p>@endif
         @forelse($list as $d)
             @php $p = $d->amount > 0 ? min(100, $d->paid() / $d->amount * 100) : 0; $late = $d->due_date && $d->due_date->isPast() && !$d->settled_at; @endphp
             <div class="mt-4 rounded-xl bg-surface2 p-3 {{ $d->settled_at ? 'opacity-60' : '' }}" x-data="{ open: false, det: {{ $errors->has('amount') && old('_debt') == $d->id ? 'true' : 'false' }}, edit: false }">
@@ -122,6 +120,23 @@
 @endforeach
 </div>
 
+@if($shareGroups->isNotEmpty())
+<section class="mt-4" aria-labelledby="sh-h">
+    <div class="card flex flex-wrap items-center justify-between gap-3 p-5">
+        <div class="min-w-0">
+            <h2 id="sh-h" class="font-extrabold">Gastos que compartes</h2>
+            <p class="text-sm text-muted">Una tarjeta por persona y gasto. Márcalo cuando te avise que pagó; si ya lo anotó desde su cuenta, aquí aparece solo.</p>
+        </div>
+        <div><p class="text-xs font-bold text-muted">Falta que paguen (vencido y próximos 30 días)</p><x-money :usd="$shareNow" size="text-2xl" tone="text-brand"/></div>
+    </div>
+    <div class="mt-3 grid items-start gap-3 md:grid-cols-2">
+        @foreach($shareGroups as $g)
+            @include('partials._share_card', ['g' => $g, 'mode' => 'owner', 'cur' => base_currency()])
+        @endforeach
+    </div>
+</section>
+@endif
+
 <section class="card mt-4 p-5" x-data="debtForm({{ rate() ?? 'null' }})">
     <h2 class="font-extrabold">Registrar deuda o préstamo</h2>
     <form method="POST" action="{{ route('debts.store') }}" class="mt-3 grid gap-3 sm:grid-cols-2">
@@ -187,51 +202,24 @@
     </form>
 </section>
 
-@if($history->isNotEmpty() || $timeline->isNotEmpty())
-<section class="card mt-4 p-5" aria-labelledby="dh-h">
-    <h2 id="dh-h" class="font-extrabold">Historial</h2>
-    <p class="text-sm text-muted">Deudas y cobros ya saldados, y los pagos registrados (del más reciente al más antiguo).</p>
-
-    @if($history->isNotEmpty())
-    <h3 class="mt-4 text-xs font-bold uppercase tracking-wide text-muted">Saldadas ({{ $history->count() }})</h3>
-    <ul class="mt-1 divide-y divide-line">
-        @foreach($history as $d)
-            @php $hl = $d->payments->first(); $kl = ['owe' => 'Yo debía', 'lent' => 'Me debían', 'shared' => 'Compartido']; @endphp
-            <li class="flex items-start justify-between gap-3 py-3">
-                <div class="min-w-0">
-                    <p class="truncate font-bold">{{ $d->person }} <span class="text-xs font-medium text-muted">· {{ $kl[$d->kind] ?? '' }}</span></p>
-                    <p class="text-xs text-muted">
-                        @if((float) $d->percent > 0){{ rtrim(rtrim(number_format((float) $d->percent, 2, '.', ''), '0'), '.') }} % · @endif
-                        registrada el {{ $d->created_at->translatedFormat('d M Y') }} · saldada el {{ $d->settled_at->translatedFormat('d M Y') }}
-                        @if($d->note) · {{ $d->note }}@endif
-                    </p>
-                    @if($hl)
-                    <form method="POST" action="{{ route('debts.unpay', [$d, $hl]) }}" class="mt-0.5" onsubmit="return confirm('¿Deshacer el último pago y reabrir esta deuda?')">@csrf @method('DELETE')
-                        <button class="text-xs font-bold text-muted hover:text-expense">Reabrir (deshacer último pago)</button>
-                    </form>
-                    @endif
-                </div>
-                <b class="num shrink-0">{{ usd($d->amount) }}</b>
-            </li>
-        @endforeach
-    </ul>
-    @endif
-
-    @if($timeline->isNotEmpty())
-    <h3 class="mt-5 text-xs font-bold uppercase tracking-wide text-muted">Pagos</h3>
+@if($timeline->isNotEmpty())
+<details class="card mt-4 p-5">
+    <summary class="flex min-h-9 cursor-pointer items-center font-extrabold">Historial de pagos ({{ $timeline->count() }})</summary>
     <ul class="mt-1 divide-y divide-line">
         @foreach($timeline as $x)
-            @php $td = $x['debt']; $tp = $x['pay']; @endphp
+            @php $td = $x['debt']; $tp = $x['pay']; $tw = $td->fixedExpense?->name ?? ($td->transaction?->note ?: (str_starts_with((string) $td->note, 'Gasto compartido: ') ? substr($td->note, 18) : null)); @endphp
             <li class="flex items-start justify-between gap-3 py-2.5 text-sm">
                 <div class="min-w-0">
-                    <p class="truncate font-bold">{{ $td->person }}</p>
-                    <p class="text-xs text-muted">{{ $tp->date->translatedFormat('d M Y') }} · {{ $td->kind === 'owe' ? 'pagaste' : 'recibiste' }}@if($tp->reporter) · reportado por {{ $tp->reporter->name }}@endif @if($tp->note) · {{ $tp->note }}@endif</p>
+                    <p class="truncate font-bold">{{ $td->person }}@if($tw) · {{ $tw }}@endif</p>
+                    <p class="text-xs text-muted">{{ $tp->date->translatedFormat('d M Y') }}@if($td->fixed_due) · cuota del {{ $td->fixed_due->translatedFormat('d M Y') }}@endif · {{ $td->kind === 'owe' ? 'pagaste' : ($td->kind === 'shared' ? 'pagó su parte' : 'recibiste') }}@if($tp->reporter) · reportado por {{ $tp->reporter->name }}@endif @if($tp->note) · {{ $tp->note }}@endif</p>
+                    <form method="POST" action="{{ route('debts.unpay', [$td, $tp]) }}" onsubmit="return confirm('¿Deshacer este pago?')">@csrf @method('DELETE')
+                        <button class="min-h-9 text-xs font-bold text-muted hover:text-expense">Deshacer</button>
+                    </form>
                 </div>
                 <b class="num shrink-0 {{ $td->kind === 'owe' ? '' : 'text-income' }}">{{ money($tp->amount) }}</b>
             </li>
         @endforeach
     </ul>
-    @endif
-</section>
+</details>
 @endif
 </x-layouts.app>

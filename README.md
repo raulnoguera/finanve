@@ -11,8 +11,8 @@ Aplicación web de **finanzas personales y familiares** en español, pensada par
 | **Inicio** | Saldo real y saldo proyectado (descontando lo pendiente del mes), presupuesto restante visto como "gasto que viene", próximos gastos y resumen del balance. |
 | **Movimientos** | Ingresos y gastos. Los gastos imprevistos pueden registrarse como **por pagar** (o a futuro) y confirmarse después; solo los pagados afectan saldos y reportes. |
 | **Presupuesto** | Categorías con monto mensual y sugerencias. |
-| **Gastos fijos** | Frecuencia, fecha de fin, **cuotas** con total (`monto total ÷ cuotas`), calendario completo de cuotas, pago/reverso por mes. Al eliminar uno, los meses pasados no cambian (borrado lógico + `ended_at`). |
-| **Gastos compartidos** | Un gasto (movimiento o fijo) se reparte con una o varias personas por porcentaje. Cada participante recibe su parte, dividida en cuotas si aplica, y una notificación. |
+| **Gastos fijos** | Frecuencia y número de **cuotas** opcional con cualquier frecuencia (también mensual), por cuota o monto total (`total ÷ cuotas`), resumen de fechas antes de guardar, calendario completo y pago/reverso por mes. Al eliminar uno, los meses pasados no cambian (borrado lógico + `ended_at`). |
+| **Gastos compartidos** | Un gasto (movimiento o fijo) se reparte con una o varias personas por porcentaje, con notificación. Una tarjeta por persona y gasto: próximo pago, botón para marcarlo, cada cuota una sola vez y total de lo vencido más los próximos 30 días. |
 | **Deudas** | Lo que te deben y lo que debes, con detalle (monto, %, fecha), pagos parciales e historial. |
 | **Metas** | Metas de ahorro con aportes y un asesor (`GoalAdvisor`) que calcula cuánto se puede apartar según ingresos, gastos y pendientes. |
 | **Reportes** | Resumen por mes/categoría y exportación a CSV. |

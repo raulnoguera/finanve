@@ -11,7 +11,7 @@
 @if($sharedPending->isNotEmpty())
 <a href="{{ route('shared.index') }}" class="card mb-4 flex items-center gap-3 border-warn p-4 transition hover:-translate-y-0.5 hover:shadow-md">
     <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-warn/15 text-warn"><x-icon name="share" class="size-6"/></span>
-    <span class="min-w-0 flex-1 leading-snug"><span class="block font-extrabold">Gastos compartidos contigo</span><span class="num block text-sm text-muted">Te falta pagar <b class="text-ink">{{ $sharedPending->join(' + ') }}</b></span></span>
+    <span class="min-w-0 flex-1 leading-snug"><span class="block font-extrabold">Gastos compartidos contigo</span><span class="num block text-sm text-muted">Te toca pagar <b class="text-ink">{{ $sharedPending->join(' + ') }}</b> (vencido y próximos 30 días)</span></span>
     <x-icon name="chev-right" class="size-5 text-muted"/>
 </a>
 @endif
